@@ -26,32 +26,56 @@ const TAG_COLORS = [
   { bg: "#F9A8D4", text: "#9D174D" },
 ];
 
-function tagColorFor(tag) {
+// ─── Types ────────────────────────────────────────────────────────────────────
+type TagColor = { bg: string; text: string };
+
+type Item = {
+  id: number | string;
+  name: string;
+  tags?: string[];
+  image?: string | null;
+};
+
+type BoxData = {
+  label: string;
+  items: Item[];
+};
+
+type BoxRow = {
+  box_id: number;
+  data: BoxData;
+};
+
+type SearchResult = { boxId: number; boxLabel: string; item: Item };
+
+// ─────────────────────────────────────────────────────────────────────────────
+
+function tagColorFor(tag: string): TagColor {
   let hash = 0;
   for (let i = 0; i < tag.length; i++) hash = tag.charCodeAt(i) + ((hash << 5) - hash);
   return TAG_COLORS[Math.abs(hash) % TAG_COLORS.length];
 }
 
-function getBoxParam() {
+function getBoxParam(): number | null {
   const params = new URLSearchParams(window.location.search);
   const box = params.get("box");
   if (box) { const n = parseInt(box); if (n >= 1 && n <= MAX_BOXES) return n; }
   return null;
 }
 
-function readFileAsDataURL(file) {
+function readFileAsDataURL(file: File): Promise<string> {
   return new Promise((res, rej) => {
     const r = new FileReader();
-    r.onload = () => res(r.result);
+    r.onload = () => res(r.result as string);
     r.onerror = () => rej(new Error("Read failed"));
     r.readAsDataURL(file);
   });
 }
 
 // ─── Supabase helpers ─────────────────────────────────────────────────────────
-const isConfigured = SUPABASE_URL !== "YOUR_SUPABASE_URL";
+const isConfigured = (SUPABASE_URL as string) !== "YOUR_SUPABASE_URL";
 
-async function sbFetch(path, options = {}) {
+async function sbFetch(path: string, options: RequestInit = {}): Promise<unknown> {
   const res = await fetch(`${SUPABASE_URL}/rest/v1${path}`, {
     ...options,
     headers: {
@@ -59,7 +83,7 @@ async function sbFetch(path, options = {}) {
       "Authorization": `Bearer ${SUPABASE_ANON_KEY}`,
       "Content-Type": "application/json",
       "Prefer": "return=representation",
-      ...(options.headers || {}),
+      ...(options.headers as Record<string, string> | undefined),
     },
   });
   if (!res.ok) {
@@ -70,16 +94,16 @@ async function sbFetch(path, options = {}) {
   return text ? JSON.parse(text) : null;
 }
 
-async function loadBox(boxId) {
+async function loadBox(boxId: number): Promise<BoxData> {
   if (!isConfigured) return { label: `Box ${boxId}`, items: [] };
   try {
-    const rows = await sbFetch(`/boxes?box_id=eq.${boxId}&select=*`);
+    const rows = await sbFetch(`/boxes?box_id=eq.${boxId}&select=*`) as BoxRow[] | null;
     if (rows && rows.length > 0) return rows[0].data;
   } catch (e) { console.error("Load error", e); }
   return { label: `Box ${boxId}`, items: [] };
 }
 
-async function saveBox(boxId, data) {
+async function saveBox(boxId: number, data: BoxData): Promise<void> {
   if (!isConfigured) return;
   try {
     await sbFetch(`/boxes`, {
@@ -90,13 +114,13 @@ async function saveBox(boxId, data) {
   } catch (e) { console.error("Save error", e); }
 }
 
-async function loadAllBoxes() {
+async function loadAllBoxes(): Promise<BoxData[]> {
   if (!isConfigured) {
     return Array.from({ length: MAX_BOXES }, (_, i) => ({ label: `Box ${i+1}`, items: [] }));
   }
   try {
-    const rows = await sbFetch(`/boxes?select=box_id,data&order=box_id.asc`);
-    const map = {};
+    const rows = await sbFetch(`/boxes?select=box_id,data&order=box_id.asc`) as BoxRow[] | null;
+    const map: Record<number, BoxData> = {};
     (rows || []).forEach(r => { map[r.box_id] = r.data; });
     return Array.from({ length: MAX_BOXES }, (_, i) => map[i+1] || { label: `Box ${i+1}`, items: [] });
   } catch (e) {
@@ -106,12 +130,14 @@ async function loadAllBoxes() {
 }
 
 // ─── PIN Screen ───────────────────────────────────────────────────────────────
-function PinScreen({ onUnlock }) {
+type PinScreenProps = { onUnlock: () => void };
+
+function PinScreen({ onUnlock }: PinScreenProps) {
   const [digits, setDigits] = useState("");
   const [shake, setShake] = useState(false);
   const [error, setError] = useState(false);
 
-  const press = (d) => {
+  const press = (d: string) => {
     if (digits.length >= 4) return;
     const next = digits + d;
     setDigits(next);
@@ -173,7 +199,6 @@ function PinScreen({ onUnlock }) {
               height: 72, background: "rgba(255,255,255,0.12)", border: "none",
               borderRadius: 14, color: "#fff", fontSize: 22, fontWeight: 700,
               cursor: "pointer", transition: "background 0.1s",
-              active: { background: "rgba(255,255,255,0.25)" },
             }}>{k}</button>
           )
         ))}
@@ -207,7 +232,9 @@ function SetupBanner() {
 }
 
 // ─── Tag Pill ─────────────────────────────────────────────────────────────────
-function TagPill({ tag, onRemove, small }) {
+type TagPillProps = { tag: string; onRemove?: () => void; small?: boolean };
+
+function TagPill({ tag, onRemove, small }: TagPillProps) {
   const { bg, text } = tagColorFor(tag);
   return (
     <span style={{
@@ -226,7 +253,9 @@ function TagPill({ tag, onRemove, small }) {
 }
 
 // ─── Tag Editor ───────────────────────────────────────────────────────────────
-function TagEditor({ tags, onChange, color }) {
+type TagEditorProps = { tags: string[]; onChange: (tags: string[]) => void; color: string };
+
+function TagEditor({ tags, onChange, color }: TagEditorProps) {
   const [input, setInput] = useState("");
   const commit = () => {
     const val = input.trim();
@@ -251,7 +280,16 @@ function TagEditor({ tags, onChange, color }) {
 }
 
 // ─── Item Card ────────────────────────────────────────────────────────────────
-function ItemCard({ item, editing, color, onDelete, onUpdate, onImageUpload }) {
+type ItemCardProps = {
+  item: Item;
+  editing: boolean;
+  color: string;
+  onDelete: () => void;
+  onUpdate: (updated: Item) => void;
+  onImageUpload: (e: React.ChangeEvent<HTMLInputElement>) => void;
+};
+
+function ItemCard({ item, editing, color, onDelete, onUpdate, onImageUpload }: ItemCardProps) {
   const [editingName, setEditingName] = useState(false);
   const [tempName, setTempName] = useState(item.name);
   const [showTagEditor, setShowTagEditor] = useState(false);
@@ -276,14 +314,14 @@ function ItemCard({ item, editing, color, onDelete, onUpdate, onImageUpload }) {
         }}>×</button>
       )}
       <div style={{ height: 100, background: "#F0EEE9", display: "flex", alignItems: "center", justifyContent: "center", position: "relative", overflow: "hidden", cursor: editing ? "pointer" : "default" }}
-        onClick={() => editing && document.getElementById(`img-${item.id}`).click()}>
+        onClick={() => { if (editing) { const el = document.getElementById(`img-${item.id}`); if (el) el.click(); } }}>
         {item.image
           ? <img src={item.image} alt={item.name} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
           : <span style={{ fontSize: 30 }}>🖼️</span>
         }
         {editing && (
           <div style={{ position: "absolute", inset: 0, background: "rgba(0,0,0,0.28)", display: "flex", alignItems: "center", justifyContent: "center", opacity: 0, transition: "opacity 0.15s" }}
-            onMouseEnter={e => e.currentTarget.style.opacity = 1} onMouseLeave={e => e.currentTarget.style.opacity = 0}>
+            onMouseEnter={e => { e.currentTarget.style.opacity = "1"; }} onMouseLeave={e => { e.currentTarget.style.opacity = "0"; }}>
             <span style={{ color: "#fff", fontSize: 12, fontWeight: 700 }}>📷 Change</span>
           </div>
         )}
@@ -302,9 +340,9 @@ function ItemCard({ item, editing, color, onDelete, onUpdate, onImageUpload }) {
             {item.name}{editing && <span style={{ color: "#bbb", fontSize: 10, marginLeft: 4 }}>✏️</span>}
           </div>
         )}
-        {(item.tags?.length > 0 || editing) && (
+        {((item.tags?.length ?? 0) > 0 || editing) && (
           <div style={{ display: "flex", flexWrap: "wrap", gap: 3 }}>
-            {item.tags?.map(t => <TagPill key={t} tag={t} small onRemove={editing ? () => onUpdate({ ...item, tags: item.tags.filter(x => x !== t) }) : undefined} />)}
+            {item.tags?.map(t => <TagPill key={t} tag={t} small onRemove={editing ? () => onUpdate({ ...item, tags: item.tags!.filter(x => x !== t) }) : undefined} />)}
             {editing && (
               <span onClick={() => setShowTagEditor(v => !v)} style={{
                 display: "inline-flex", alignItems: "center",
@@ -323,25 +361,27 @@ function ItemCard({ item, editing, color, onDelete, onUpdate, onImageUpload }) {
 }
 
 // ─── Box View ─────────────────────────────────────────────────────────────────
-function BoxView({ boxId, onBack }) {
-  const [box, setBox] = useState(null);
+type BoxViewProps = { boxId: number; onBack: (() => void) | null };
+
+function BoxView({ boxId, onBack }: BoxViewProps) {
+  const [box, setBox] = useState<BoxData | null>(null);
   const [editing, setEditing] = useState(false);
   const [addingItem, setAddingItem] = useState(false);
   const [newName, setNewName] = useState("");
-  const [newTags, setNewTags] = useState([]);
-  const [newImage, setNewImage] = useState(null);
+  const [newTags, setNewTags] = useState<string[]>([]);
+  const [newImage, setNewImage] = useState<string | null>(null);
   const [editingBoxLabel, setEditingBoxLabel] = useState(false);
   const [tempBoxLabel, setTempBoxLabel] = useState("");
   const [localSearch, setLocalSearch] = useState("");
   const [saving, setSaving] = useState(false);
-  const fileRef = useRef();
+  const fileRef = useRef<HTMLInputElement | null>(null);
   const color = BOX_COLORS[(boxId - 1) % BOX_COLORS.length];
 
   useEffect(() => {
     loadBox(boxId).then(data => { setBox(data); setTempBoxLabel(data.label); });
   }, [boxId]);
 
-  const updateBox = useCallback(async (next) => {
+  const updateBox = useCallback(async (next: BoxData) => {
     setBox(next);
     setSaving(true);
     await saveBox(boxId, next);
@@ -361,7 +401,7 @@ function BoxView({ boxId, onBack }) {
 
   const handleAddItem = async () => {
     if (!newName.trim()) return;
-    const item = { id: Date.now(), name: newName.trim(), tags: newTags, image: newImage };
+    const item: Item = { id: Date.now(), name: newName.trim(), tags: newTags, image: newImage };
     await updateBox({ ...box, items: [...box.items, item] });
     setNewName(""); setNewTags([]); setNewImage(null); setAddingItem(false);
   };
@@ -424,11 +464,11 @@ function BoxView({ boxId, onBack }) {
         )}
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(145px, 1fr))", gap: 12 }}>
           {visibleItems.map(item => (
-            <ItemCard key={item.id} item={item} editing={editing} color={color}
+            <ItemCard key={String(item.id)} item={item} editing={editing} color={color}
               onDelete={() => updateBox({ ...box, items: box.items.filter(i => i.id !== item.id) })}
               onUpdate={updated => updateBox({ ...box, items: box.items.map(i => i.id === item.id ? updated : i) })}
               onImageUpload={async e => {
-                const file = e.target.files[0]; if (!file) return;
+                const file = e.target.files?.[0]; if (!file) return;
                 const dataUrl = await readFileAsDataURL(file);
                 updateBox({ ...box, items: box.items.map(i => i.id === item.id ? { ...i, image: dataUrl } : i) });
               }}
@@ -457,11 +497,11 @@ function BoxView({ boxId, onBack }) {
                 <button onClick={() => setNewImage(null)} style={{ position: "absolute", top: 6, right: 6, background: "#E53E3E", border: "none", borderRadius: "50%", width: 22, height: 22, color: "#fff", fontWeight: 800, cursor: "pointer", fontSize: 14 }}>×</button>
               </div>
             ) : (
-              <button onClick={() => fileRef.current.click()} style={{ width: "100%", background: "#F7F6F3", border: "1.5px dashed #ccc", borderRadius: 9, padding: "12px", color: "#999", cursor: "pointer", fontSize: 13, marginBottom: 10 }}>
+              <button onClick={() => fileRef.current?.click()} style={{ width: "100%", background: "#F7F6F3", border: "1.5px dashed #ccc", borderRadius: 9, padding: "12px", color: "#999", cursor: "pointer", fontSize: 13, marginBottom: 10 }}>
                 📷 Add Photo (optional)
               </button>
             )}
-            <input type="file" accept="image/*" ref={fileRef} style={{ display: "none" }} onChange={async e => { const f = e.target.files[0]; if (f) setNewImage(await readFileAsDataURL(f)); }} />
+            <input type="file" accept="image/*" ref={fileRef} style={{ display: "none" }} onChange={async e => { const f = e.target.files?.[0]; if (f) setNewImage(await readFileAsDataURL(f)); }} />
             <div style={{ display: "flex", gap: 8 }}>
               <button onClick={() => { setAddingItem(false); setNewName(""); setNewTags([]); setNewImage(null); }} style={{ flex: 1, padding: "10px", border: "1.5px solid #ddd", borderRadius: 9, background: "#fff", cursor: "pointer", fontWeight: 600, fontSize: 13, color: "#666" }}>Cancel</button>
               <button onClick={handleAddItem} disabled={!newName.trim()} style={{ flex: 2, padding: "10px", border: "none", borderRadius: 9, background: newName.trim() ? color : "#ccc", color: "#fff", cursor: newName.trim() ? "pointer" : "default", fontWeight: 700, fontSize: 13 }}>Add Item</button>
@@ -474,20 +514,22 @@ function BoxView({ boxId, onBack }) {
 }
 
 // ─── Dashboard ────────────────────────────────────────────────────────────────
-function Dashboard({ onSelectBox }) {
-  const [boxes, setBoxes] = useState([]);
+type DashboardProps = { onSelectBox: (id: number) => void };
+
+function Dashboard({ onSelectBox }: DashboardProps) {
+  const [boxes, setBoxes] = useState<BoxData[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [search, setSearch] = useState("");
-  const [searchResults, setSearchResults] = useState(null);
+  const [searchResults, setSearchResults] = useState<SearchResult[] | null>(null);
 
   useEffect(() => {
     loadAllBoxes().then(all => { setBoxes(all); setLoaded(true); });
   }, []);
 
-  const runSearch = useCallback((q) => {
+  const runSearch = useCallback((q: string) => {
     if (!q.trim()) { setSearchResults(null); return; }
     const lower = q.trim().toLowerCase();
-    const results = [];
+    const results: SearchResult[] = [];
     boxes.forEach((box, i) => {
       box.items.forEach(item => {
         const nameMatch = item.name.toLowerCase().includes(lower);
@@ -542,7 +584,7 @@ function Dashboard({ onSelectBox }) {
                   </div>
                   <div style={{ padding: "10px 12px", flex: 1, minWidth: 0 }}>
                     <div style={{ fontSize: 13, fontWeight: 700, color: "#2D2D2D", marginBottom: 3 }}>{r.item.name}</div>
-                    {r.item.tags?.length > 0 && <div style={{ display: "flex", flexWrap: "wrap", gap: 3, marginBottom: 4 }}>{r.item.tags.map(t => <TagPill key={t} tag={t} small />)}</div>}
+                    {(r.item.tags?.length ?? 0) > 0 && <div style={{ display: "flex", flexWrap: "wrap", gap: 3, marginBottom: 4 }}>{r.item.tags?.map(t => <TagPill key={t} tag={t} small />)}</div>}
                     <div style={{ fontSize: 11, color: "#fff", background: color, display: "inline-block", borderRadius: 6, padding: "2px 7px", fontWeight: 700 }}>Box {r.boxId} · {r.boxLabel}</div>
                   </div>
                   <div style={{ display: "flex", alignItems: "center", paddingRight: 12, color: "#ccc", fontSize: 16 }}>›</div>
@@ -559,7 +601,7 @@ function Dashboard({ onSelectBox }) {
             const allTags = [...new Set(box.items.flatMap(it => it.tags || []))].slice(0, 3);
             return (
               <button key={id} onClick={() => onSelectBox(id)} style={{ background: "#fff", border: "none", borderRadius: 15, padding: 0, cursor: "pointer", overflow: "hidden", textAlign: "left", boxShadow: "0 1px 6px rgba(0,0,0,0.08)", display: "block" }}
-                onMouseDown={e => e.currentTarget.style.transform = "scale(0.97)"} onMouseUp={e => e.currentTarget.style.transform = "scale(1)"}>
+                onMouseDown={e => { e.currentTarget.style.transform = "scale(0.97)"; }} onMouseUp={e => { e.currentTarget.style.transform = "scale(1)"; }}>
                 <div style={{ height: 7, background: color }} />
                 <div style={{ padding: "12px 13px 14px" }}>
                   <div style={{ fontSize: 20, fontWeight: 800, color: "#2D2D2D" }}>{id}</div>
@@ -579,7 +621,7 @@ function Dashboard({ onSelectBox }) {
 // ─── Root ─────────────────────────────────────────────────────────────────────
 export default function App() {
   const [authed, setAuthed] = useState(() => sessionStorage.getItem(PIN_STORAGE_KEY) === "1");
-  const [activeBox, setActiveBox] = useState(getBoxParam);
+  const [activeBox, setActiveBox] = useState<number | null>(getBoxParam);
 
   if (!authed) return <PinScreen onUnlock={() => setAuthed(true)} />;
 
