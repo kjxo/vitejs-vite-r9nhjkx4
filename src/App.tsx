@@ -1,9 +1,9 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 
-// ─── CONFIG — fill these in after Supabase setup ─────────────────────────────
+// ─── CONFIG ───────────────────────────────────────────────────────────────────
 const SUPABASE_URL = "https://tpuxirfgimjvsszuodnr.supabase.co";
 const SUPABASE_ANON_KEY = "sb_publishable_tPUlVFSR5hLf3rjHAVIAJQ_4z_Shd2d";
-const APP_PIN = "0602"; // Change this to your chosen PIN
+const APP_PIN = "0602";
 // ─────────────────────────────────────────────────────────────────────────────
 
 const MAX_BOXES = 12;
@@ -26,32 +26,48 @@ const TAG_COLORS = [
   { bg: "#F9A8D4", text: "#9D174D" },
 ];
 
-function tagColorFor(tag) {
+interface Item {
+  id: number;
+  name: string;
+  tags: string[];
+  image: string | null;
+}
+
+interface BoxData {
+  label: string;
+  items: Item[];
+}
+
+interface SearchResult {
+  boxId: number;
+  boxLabel: string;
+  item: Item;
+}
+
+function tagColorFor(tag: string) {
   let hash = 0;
   for (let i = 0; i < tag.length; i++) hash = tag.charCodeAt(i) + ((hash << 5) - hash);
   return TAG_COLORS[Math.abs(hash) % TAG_COLORS.length];
 }
 
-function getBoxParam() {
+function getBoxParam(): number | null {
   const params = new URLSearchParams(window.location.search);
   const box = params.get("box");
   if (box) { const n = parseInt(box); if (n >= 1 && n <= MAX_BOXES) return n; }
   return null;
 }
 
-function readFileAsDataURL(file) {
+function readFileAsDataURL(file: File): Promise<string> {
   return new Promise((res, rej) => {
     const r = new FileReader();
-    r.onload = () => res(r.result);
+    r.onload = () => res(r.result as string);
     r.onerror = () => rej(new Error("Read failed"));
     r.readAsDataURL(file);
   });
 }
 
 // ─── Supabase helpers ─────────────────────────────────────────────────────────
-const isConfigured = SUPABASE_URL !== "YOUR_SUPABASE_URL";
-
-async function sbFetch(path, options = {}) {
+async function sbFetch(path: string, options: RequestInit & { headers?: Record<string, string> } = {}) {
   const res = await fetch(`${SUPABASE_URL}/rest/v1${path}`, {
     ...options,
     headers: {
@@ -62,25 +78,20 @@ async function sbFetch(path, options = {}) {
       ...(options.headers || {}),
     },
   });
-  if (!res.ok) {
-    const err = await res.text();
-    throw new Error(err);
-  }
+  if (!res.ok) { const err = await res.text(); throw new Error(err); }
   const text = await res.text();
   return text ? JSON.parse(text) : null;
 }
 
-async function loadBox(boxId) {
-  if (!isConfigured) return { label: `Box ${boxId}`, items: [] };
+async function loadBox(boxId: number): Promise<BoxData> {
   try {
     const rows = await sbFetch(`/boxes?box_id=eq.${boxId}&select=*`);
-    if (rows && rows.length > 0) return rows[0].data;
+    if (rows && rows.length > 0) return rows[0].data as BoxData;
   } catch (e) { console.error("Load error", e); }
   return { label: `Box ${boxId}`, items: [] };
 }
 
-async function saveBox(boxId, data) {
-  if (!isConfigured) return;
+async function saveBox(boxId: number, data: BoxData) {
   try {
     await sbFetch(`/boxes`, {
       method: "POST",
@@ -90,28 +101,25 @@ async function saveBox(boxId, data) {
   } catch (e) { console.error("Save error", e); }
 }
 
-async function loadAllBoxes() {
-  if (!isConfigured) {
-    return Array.from({ length: MAX_BOXES }, (_, i) => ({ label: `Box ${i+1}`, items: [] }));
-  }
+async function loadAllBoxes(): Promise<BoxData[]> {
   try {
     const rows = await sbFetch(`/boxes?select=box_id,data&order=box_id.asc`);
-    const map = {};
-    (rows || []).forEach(r => { map[r.box_id] = r.data; });
-    return Array.from({ length: MAX_BOXES }, (_, i) => map[i+1] || { label: `Box ${i+1}`, items: [] });
+    const map: Record<number, BoxData> = {};
+    (rows || []).forEach((r: { box_id: number; data: BoxData }) => { map[r.box_id] = r.data; });
+    return Array.from({ length: MAX_BOXES }, (_, i) => map[i + 1] || { label: `Box ${i + 1}`, items: [] });
   } catch (e) {
     console.error("Load all error", e);
-    return Array.from({ length: MAX_BOXES }, (_, i) => ({ label: `Box ${i+1}`, items: [] }));
+    return Array.from({ length: MAX_BOXES }, (_, i) => ({ label: `Box ${i + 1}`, items: [] }));
   }
 }
 
 // ─── PIN Screen ───────────────────────────────────────────────────────────────
-function PinScreen({ onUnlock }) {
+function PinScreen({ onUnlock }: { onUnlock: () => void }) {
   const [digits, setDigits] = useState("");
   const [shake, setShake] = useState(false);
   const [error, setError] = useState(false);
 
-  const press = (d) => {
+  const press = (d: string) => {
     if (digits.length >= 4) return;
     const next = digits + d;
     setDigits(next);
@@ -120,8 +128,7 @@ function PinScreen({ onUnlock }) {
         sessionStorage.setItem(PIN_STORAGE_KEY, "1");
         setTimeout(() => onUnlock(), 150);
       } else {
-        setShake(true);
-        setError(true);
+        setShake(true); setError(true);
         setTimeout(() => { setDigits(""); setShake(false); setError(false); }, 700);
       }
     }
@@ -129,104 +136,47 @@ function PinScreen({ onUnlock }) {
 
   const del = () => setDigits(d => d.slice(0, -1));
 
-  const dots = Array.from({ length: 4 }, (_, i) => (
-    <div key={i} style={{
-      width: 14, height: 14, borderRadius: "50%",
-      background: i < digits.length ? "#fff" : "rgba(255,255,255,0.3)",
-      transition: "background 0.15s",
-    }} />
-  ));
-
-  const keys = [
-    ["1","2","3"],["4","5","6"],["7","8","9"],["","0","⌫"]
-  ];
+  const keys = [["1","2","3"],["4","5","6"],["7","8","9"],["","0","⌫"]];
 
   return (
-    <div style={{
-      minHeight: "100vh", background: "#2D2D2D",
-      display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center",
-      fontFamily: "'Inter', system-ui, sans-serif",
-    }}>
+    <div style={{ minHeight: "100vh", background: "#2D2D2D", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", fontFamily: "'Inter', system-ui, sans-serif" }}>
       <div style={{ fontSize: 40, marginBottom: 8 }}>📦</div>
       <h2 style={{ color: "#fff", margin: "0 0 4px", fontSize: 22, fontWeight: 800 }}>My Storage</h2>
       <p style={{ color: "rgba(255,255,255,0.5)", fontSize: 13, margin: "0 0 36px" }}>Enter PIN to continue</p>
-
-      <div style={{
-        display: "flex", gap: 16, marginBottom: 40,
-        animation: shake ? "shake 0.4s ease" : "none",
-      }}>
-        {dots}
+      <div style={{ display: "flex", gap: 16, marginBottom: 40, animation: shake ? "shake 0.4s ease" : "none" }}>
+        {Array.from({ length: 4 }, (_, i) => (
+          <div key={i} style={{ width: 14, height: 14, borderRadius: "50%", background: i < digits.length ? "#fff" : "rgba(255,255,255,0.3)", transition: "background 0.15s" }} />
+        ))}
       </div>
-
       {error && <div style={{ color: "#FC8181", fontSize: 12, marginBottom: 16, marginTop: -32 }}>Incorrect PIN</div>}
-
       <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 72px)", gap: 12 }}>
         {keys.flat().map((k, i) => (
           k === "" ? <div key={i} /> :
           k === "⌫" ? (
-            <button key={i} onClick={del} style={{
-              height: 72, background: "rgba(255,255,255,0.08)", border: "none",
-              borderRadius: 14, color: "#fff", fontSize: 20, cursor: "pointer",
-            }}>{k}</button>
+            <button key={i} onClick={del} style={{ height: 72, background: "rgba(255,255,255,0.08)", border: "none", borderRadius: 14, color: "#fff", fontSize: 20, cursor: "pointer" }}>{k}</button>
           ) : (
-            <button key={i} onClick={() => press(k)} style={{
-              height: 72, background: "rgba(255,255,255,0.12)", border: "none",
-              borderRadius: 14, color: "#fff", fontSize: 22, fontWeight: 700,
-              cursor: "pointer", transition: "background 0.1s",
-              active: { background: "rgba(255,255,255,0.25)" },
-            }}>{k}</button>
+            <button key={i} onClick={() => press(k)} style={{ height: 72, background: "rgba(255,255,255,0.12)", border: "none", borderRadius: 14, color: "#fff", fontSize: 22, fontWeight: 700, cursor: "pointer" }}>{k}</button>
           )
         ))}
       </div>
-
-      <style>{`@keyframes shake {
-        0%,100%{transform:translateX(0)} 20%,60%{transform:translateX(-8px)} 40%,80%{transform:translateX(8px)}
-      }`}</style>
-    </div>
-  );
-}
-
-// ─── Setup Banner ─────────────────────────────────────────────────────────────
-function SetupBanner() {
-  const [open, setOpen] = useState(true);
-  if (!open) return null;
-  return (
-    <div style={{
-      background: "#FEF3C7", borderBottom: "1px solid #FDE68A",
-      padding: "12px 16px", fontSize: 13, color: "#92400E",
-      display: "flex", gap: 10, alignItems: "flex-start",
-    }}>
-      <span style={{ fontSize: 16 }}>⚠️</span>
-      <div style={{ flex: 1 }}>
-        <strong>Supabase not configured yet.</strong> Data won't save until you add your URL and key.{" "}
-        See the setup instructions below the artifact.
-      </div>
-      <button onClick={() => setOpen(false)} style={{ background: "none", border: "none", cursor: "pointer", fontSize: 16, color: "#92400E", padding: 0 }}>×</button>
+      <style>{`@keyframes shake { 0%,100%{transform:translateX(0)} 20%,60%{transform:translateX(-8px)} 40%,80%{transform:translateX(8px)} }`}</style>
     </div>
   );
 }
 
 // ─── Tag Pill ─────────────────────────────────────────────────────────────────
-function TagPill({ tag, onRemove, small }) {
+function TagPill({ tag, onRemove, small }: { tag: string; onRemove?: () => void; small?: boolean }) {
   const { bg, text } = tagColorFor(tag);
   return (
-    <span style={{
-      display: "inline-flex", alignItems: "center", gap: 3,
-      background: bg, color: text, borderRadius: 99,
-      padding: small ? "2px 7px" : "3px 9px",
-      fontSize: small ? 10 : 11, fontWeight: 700, lineHeight: 1.4, whiteSpace: "nowrap",
-    }}>
+    <span style={{ display: "inline-flex", alignItems: "center", gap: 3, background: bg, color: text, borderRadius: 99, padding: small ? "2px 7px" : "3px 9px", fontSize: small ? 10 : 11, fontWeight: 700, lineHeight: 1.4, whiteSpace: "nowrap" }}>
       {tag}
-      {onRemove && (
-        <span onClick={e => { e.stopPropagation(); onRemove(); }}
-          style={{ cursor: "pointer", fontSize: 12, lineHeight: 1, marginLeft: 1, opacity: 0.7 }}>×</span>
-      )}
+      {onRemove && <span onClick={e => { e.stopPropagation(); onRemove(); }} style={{ cursor: "pointer", fontSize: 12, lineHeight: 1, marginLeft: 1, opacity: 0.7 }}>×</span>}
     </span>
   );
 }
 
 // ─── Tag Editor ───────────────────────────────────────────────────────────────
-function TagEditor({ tags, onChange, color }) {
+function TagEditor({ tags, onChange, color }: { tags: string[]; onChange: (tags: string[]) => void; color: string }) {
   const [input, setInput] = useState("");
   const commit = () => {
     const val = input.trim();
@@ -242,8 +192,7 @@ function TagEditor({ tags, onChange, color }) {
         <input value={input} onChange={e => setInput(e.target.value)}
           onKeyDown={e => { if (e.key === "Enter" || e.key === ",") { e.preventDefault(); commit(); } }}
           placeholder="Add tag, press Enter"
-          style={{ flex: 1, fontSize: 12, padding: "5px 9px", border: `1.5px solid ${color}44`, borderRadius: 8, outline: "none", background: "#FAFAFA" }}
-        />
+          style={{ flex: 1, fontSize: 12, padding: "5px 9px", border: `1.5px solid ${color}44`, borderRadius: 8, outline: "none", background: "#FAFAFA" }} />
         <button onClick={commit} style={{ background: color, border: "none", borderRadius: 8, color: "#fff", padding: "0 10px", cursor: "pointer", fontSize: 12, fontWeight: 700 }}>+</button>
       </div>
     </div>
@@ -251,7 +200,11 @@ function TagEditor({ tags, onChange, color }) {
 }
 
 // ─── Item Card ────────────────────────────────────────────────────────────────
-function ItemCard({ item, editing, color, onDelete, onUpdate, onImageUpload }) {
+function ItemCard({ item, editing, color, onDelete, onUpdate, onImageUpload }: {
+  item: Item; editing: boolean; color: string;
+  onDelete: () => void; onUpdate: (item: Item) => void;
+  onImageUpload: (e: React.ChangeEvent<HTMLInputElement>) => void;
+}) {
   const [editingName, setEditingName] = useState(false);
   const [tempName, setTempName] = useState(item.name);
   const [showTagEditor, setShowTagEditor] = useState(false);
@@ -262,28 +215,16 @@ function ItemCard({ item, editing, color, onDelete, onUpdate, onImageUpload }) {
   };
 
   return (
-    <div style={{
-      background: "#fff", borderRadius: 14, overflow: "hidden",
-      boxShadow: "0 1px 6px rgba(0,0,0,0.08)", position: "relative",
-      border: editing ? `1.5px solid ${color}33` : "1.5px solid transparent",
-    }}>
+    <div style={{ background: "#fff", borderRadius: 14, overflow: "hidden", boxShadow: "0 1px 6px rgba(0,0,0,0.08)", position: "relative", border: editing ? `1.5px solid ${color}33` : "1.5px solid transparent" }}>
       {editing && (
-        <button onClick={onDelete} style={{
-          position: "absolute", top: 6, right: 6, zIndex: 2,
-          background: "#E53E3E", border: "none", borderRadius: "50%",
-          width: 22, height: 22, color: "#fff", fontWeight: 800, fontSize: 14,
-          cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center",
-        }}>×</button>
+        <button onClick={onDelete} style={{ position: "absolute", top: 6, right: 6, zIndex: 2, background: "#E53E3E", border: "none", borderRadius: "50%", width: 22, height: 22, color: "#fff", fontWeight: 800, fontSize: 14, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}>×</button>
       )}
       <div style={{ height: 100, background: "#F0EEE9", display: "flex", alignItems: "center", justifyContent: "center", position: "relative", overflow: "hidden", cursor: editing ? "pointer" : "default" }}
-        onClick={() => editing && document.getElementById(`img-${item.id}`).click()}>
-        {item.image
-          ? <img src={item.image} alt={item.name} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
-          : <span style={{ fontSize: 30 }}>🖼️</span>
-        }
+        onClick={() => editing && (document.getElementById(`img-${item.id}`) as HTMLInputElement)?.click()}>
+        {item.image ? <img src={item.image} alt={item.name} style={{ width: "100%", height: "100%", objectFit: "cover" }} /> : <span style={{ fontSize: 30 }}>🖼️</span>}
         {editing && (
           <div style={{ position: "absolute", inset: 0, background: "rgba(0,0,0,0.28)", display: "flex", alignItems: "center", justifyContent: "center", opacity: 0, transition: "opacity 0.15s" }}
-            onMouseEnter={e => e.currentTarget.style.opacity = 1} onMouseLeave={e => e.currentTarget.style.opacity = 0}>
+            onMouseEnter={e => (e.currentTarget.style.opacity = "1")} onMouseLeave={e => (e.currentTarget.style.opacity = "0")}>
             <span style={{ color: "#fff", fontSize: 12, fontWeight: 700 }}>📷 Change</span>
           </div>
         )}
@@ -306,44 +247,39 @@ function ItemCard({ item, editing, color, onDelete, onUpdate, onImageUpload }) {
           <div style={{ display: "flex", flexWrap: "wrap", gap: 3 }}>
             {item.tags?.map(t => <TagPill key={t} tag={t} small onRemove={editing ? () => onUpdate({ ...item, tags: item.tags.filter(x => x !== t) }) : undefined} />)}
             {editing && (
-              <span onClick={() => setShowTagEditor(v => !v)} style={{
-                display: "inline-flex", alignItems: "center",
-                background: `${color}22`, color, borderRadius: 99,
-                padding: "2px 7px", fontSize: 10, fontWeight: 700, cursor: "pointer",
-              }}>{showTagEditor ? "Done" : "+ Tag"}</span>
+              <span onClick={() => setShowTagEditor(v => !v)} style={{ display: "inline-flex", alignItems: "center", background: `${color}22`, color, borderRadius: 99, padding: "2px 7px", fontSize: 10, fontWeight: 700, cursor: "pointer" }}>
+                {showTagEditor ? "Done" : "+ Tag"}
+              </span>
             )}
           </div>
         )}
-        {editing && showTagEditor && (
-          <TagEditor tags={item.tags || []} onChange={tags => onUpdate({ ...item, tags })} color={color} />
-        )}
+        {editing && showTagEditor && <TagEditor tags={item.tags || []} onChange={tags => onUpdate({ ...item, tags })} color={color} />}
       </div>
     </div>
   );
 }
 
 // ─── Box View ─────────────────────────────────────────────────────────────────
-function BoxView({ boxId, onBack }) {
-  const [box, setBox] = useState(null);
+function BoxView({ boxId, onBack }: { boxId: number; onBack: () => void }) {
+  const [box, setBox] = useState<BoxData | null>(null);
   const [editing, setEditing] = useState(false);
   const [addingItem, setAddingItem] = useState(false);
   const [newName, setNewName] = useState("");
-  const [newTags, setNewTags] = useState([]);
-  const [newImage, setNewImage] = useState(null);
+  const [newTags, setNewTags] = useState<string[]>([]);
+  const [newImage, setNewImage] = useState<string | null>(null);
   const [editingBoxLabel, setEditingBoxLabel] = useState(false);
   const [tempBoxLabel, setTempBoxLabel] = useState("");
   const [localSearch, setLocalSearch] = useState("");
   const [saving, setSaving] = useState(false);
-  const fileRef = useRef();
+  const fileRef = useRef<HTMLInputElement>(null);
   const color = BOX_COLORS[(boxId - 1) % BOX_COLORS.length];
 
   useEffect(() => {
     loadBox(boxId).then(data => { setBox(data); setTempBoxLabel(data.label); });
   }, [boxId]);
 
-  const updateBox = useCallback(async (next) => {
-    setBox(next);
-    setSaving(true);
+  const updateBox = useCallback(async (next: BoxData) => {
+    setBox(next); setSaving(true);
     await saveBox(boxId, next);
     setSaving(false);
   }, [boxId]);
@@ -361,21 +297,16 @@ function BoxView({ boxId, onBack }) {
 
   const handleAddItem = async () => {
     if (!newName.trim()) return;
-    const item = { id: Date.now(), name: newName.trim(), tags: newTags, image: newImage };
+    const item: Item = { id: Date.now(), name: newName.trim(), tags: newTags, image: newImage };
     await updateBox({ ...box, items: [...box.items, item] });
     setNewName(""); setNewTags([]); setNewImage(null); setAddingItem(false);
   };
 
   return (
     <div style={{ minHeight: "100vh", background: "#F7F6F3", fontFamily: "'Inter', system-ui, sans-serif" }}>
-      {!isConfigured && <SetupBanner />}
       <div style={{ background: color, padding: "18px 18px 22px" }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
-          {onBack && (
-            <button onClick={onBack} style={{ background: "rgba(255,255,255,0.25)", border: "none", borderRadius: 8, padding: "5px 11px", color: "#fff", fontWeight: 600, fontSize: 13, cursor: "pointer" }}>
-              ← All Boxes
-            </button>
-          )}
+          <button onClick={onBack} style={{ background: "rgba(255,255,255,0.25)", border: "none", borderRadius: 8, padding: "5px 11px", color: "#fff", fontWeight: 600, fontSize: 13, cursor: "pointer" }}>← All Boxes</button>
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
             {saving && <span style={{ color: "rgba(255,255,255,0.7)", fontSize: 11 }}>Saving…</span>}
             <button onClick={() => setEditing(!editing)} style={{ background: editing ? "#fff" : "rgba(255,255,255,0.25)", border: "none", borderRadius: 10, padding: "7px 13px", fontWeight: 700, fontSize: 13, color: editing ? color : "#fff", cursor: "pointer" }}>
@@ -383,7 +314,6 @@ function BoxView({ boxId, onBack }) {
             </button>
           </div>
         </div>
-
         <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
           <div style={{ background: "rgba(255,255,255,0.25)", borderRadius: 12, width: 46, height: 46, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 20, fontWeight: 800, color: "#fff", flexShrink: 0 }}>{boxId}</div>
           <div style={{ flex: 1, minWidth: 0 }}>
@@ -404,7 +334,6 @@ function BoxView({ boxId, onBack }) {
             <div style={{ color: "rgba(255,255,255,0.75)", fontSize: 12, marginTop: 2 }}>{box.items.length} item{box.items.length !== 1 ? "s" : ""}</div>
           </div>
         </div>
-
         <div style={{ marginTop: 14, position: "relative" }}>
           <span style={{ position: "absolute", left: 11, top: "50%", transform: "translateY(-50%)", fontSize: 14 }}>🔍</span>
           <input value={localSearch} onChange={e => setLocalSearch(e.target.value)} placeholder="Search items or tags…"
@@ -428,7 +357,7 @@ function BoxView({ boxId, onBack }) {
               onDelete={() => updateBox({ ...box, items: box.items.filter(i => i.id !== item.id) })}
               onUpdate={updated => updateBox({ ...box, items: box.items.map(i => i.id === item.id ? updated : i) })}
               onImageUpload={async e => {
-                const file = e.target.files[0]; if (!file) return;
+                const file = e.target.files?.[0]; if (!file) return;
                 const dataUrl = await readFileAsDataURL(file);
                 updateBox({ ...box, items: box.items.map(i => i.id === item.id ? { ...i, image: dataUrl } : i) });
               }}
@@ -457,11 +386,11 @@ function BoxView({ boxId, onBack }) {
                 <button onClick={() => setNewImage(null)} style={{ position: "absolute", top: 6, right: 6, background: "#E53E3E", border: "none", borderRadius: "50%", width: 22, height: 22, color: "#fff", fontWeight: 800, cursor: "pointer", fontSize: 14 }}>×</button>
               </div>
             ) : (
-              <button onClick={() => fileRef.current.click()} style={{ width: "100%", background: "#F7F6F3", border: "1.5px dashed #ccc", borderRadius: 9, padding: "12px", color: "#999", cursor: "pointer", fontSize: 13, marginBottom: 10 }}>
+              <button onClick={() => fileRef.current?.click()} style={{ width: "100%", background: "#F7F6F3", border: "1.5px dashed #ccc", borderRadius: 9, padding: "12px", color: "#999", cursor: "pointer", fontSize: 13, marginBottom: 10 }}>
                 📷 Add Photo (optional)
               </button>
             )}
-            <input type="file" accept="image/*" ref={fileRef} style={{ display: "none" }} onChange={async e => { const f = e.target.files[0]; if (f) setNewImage(await readFileAsDataURL(f)); }} />
+            <input type="file" accept="image/*" ref={fileRef} style={{ display: "none" }} onChange={async e => { const f = e.target.files?.[0]; if (f) setNewImage(await readFileAsDataURL(f)); }} />
             <div style={{ display: "flex", gap: 8 }}>
               <button onClick={() => { setAddingItem(false); setNewName(""); setNewTags([]); setNewImage(null); }} style={{ flex: 1, padding: "10px", border: "1.5px solid #ddd", borderRadius: 9, background: "#fff", cursor: "pointer", fontWeight: 600, fontSize: 13, color: "#666" }}>Cancel</button>
               <button onClick={handleAddItem} disabled={!newName.trim()} style={{ flex: 2, padding: "10px", border: "none", borderRadius: 9, background: newName.trim() ? color : "#ccc", color: "#fff", cursor: newName.trim() ? "pointer" : "default", fontWeight: 700, fontSize: 13 }}>Add Item</button>
@@ -474,20 +403,20 @@ function BoxView({ boxId, onBack }) {
 }
 
 // ─── Dashboard ────────────────────────────────────────────────────────────────
-function Dashboard({ onSelectBox }) {
-  const [boxes, setBoxes] = useState([]);
+function Dashboard({ onSelectBox }: { onSelectBox: (id: number) => void }) {
+  const [boxes, setBoxes] = useState<BoxData[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [search, setSearch] = useState("");
-  const [searchResults, setSearchResults] = useState(null);
+  const [searchResults, setSearchResults] = useState<SearchResult[] | null>(null);
 
   useEffect(() => {
     loadAllBoxes().then(all => { setBoxes(all); setLoaded(true); });
   }, []);
 
-  const runSearch = useCallback((q) => {
+  const runSearch = useCallback((q: string) => {
     if (!q.trim()) { setSearchResults(null); return; }
     const lower = q.trim().toLowerCase();
-    const results = [];
+    const results: SearchResult[] = [];
     boxes.forEach((box, i) => {
       box.items.forEach(item => {
         const nameMatch = item.name.toLowerCase().includes(lower);
@@ -510,7 +439,6 @@ function Dashboard({ onSelectBox }) {
 
   return (
     <div style={{ minHeight: "100vh", background: "#F7F6F3", fontFamily: "'Inter', system-ui, sans-serif" }}>
-      {!isConfigured && <SetupBanner />}
       <div style={{ background: "#2D2D2D", padding: "24px 18px 20px" }}>
         <div style={{ fontSize: 26, marginBottom: 2 }}>📦</div>
         <h1 style={{ margin: "0 0 2px", color: "#fff", fontSize: 24, fontWeight: 800 }}>My Storage</h1>
@@ -559,7 +487,7 @@ function Dashboard({ onSelectBox }) {
             const allTags = [...new Set(box.items.flatMap(it => it.tags || []))].slice(0, 3);
             return (
               <button key={id} onClick={() => onSelectBox(id)} style={{ background: "#fff", border: "none", borderRadius: 15, padding: 0, cursor: "pointer", overflow: "hidden", textAlign: "left", boxShadow: "0 1px 6px rgba(0,0,0,0.08)", display: "block" }}
-                onMouseDown={e => e.currentTarget.style.transform = "scale(0.97)"} onMouseUp={e => e.currentTarget.style.transform = "scale(1)"}>
+                onMouseDown={e => (e.currentTarget.style.transform = "scale(0.97)")} onMouseUp={e => (e.currentTarget.style.transform = "scale(1)")}>
                 <div style={{ height: 7, background: color }} />
                 <div style={{ padding: "12px 13px 14px" }}>
                   <div style={{ fontSize: 20, fontWeight: 800, color: "#2D2D2D" }}>{id}</div>
@@ -579,7 +507,7 @@ function Dashboard({ onSelectBox }) {
 // ─── Root ─────────────────────────────────────────────────────────────────────
 export default function App() {
   const [authed, setAuthed] = useState(() => sessionStorage.getItem(PIN_STORAGE_KEY) === "1");
-  const [activeBox, setActiveBox] = useState(getBoxParam);
+  const [activeBox, setActiveBox] = useState<number | null>(getBoxParam);
 
   if (!authed) return <PinScreen onUnlock={() => setAuthed(true)} />;
 
