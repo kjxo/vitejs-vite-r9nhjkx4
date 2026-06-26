@@ -2,7 +2,7 @@ import { useState, useEffect, useRef, useCallback } from "react";
 
 // ─── CONFIG — fill these in after Supabase setup ─────────────────────────────
 const SUPABASE_URL = "https://tpuxirfgimjvsszuodnr.supabase.co";
-const SUPABASE_ANON_KEY = "sb_publishable_g9mqooBRN0nji1SaWC31yg_3spo8lKu";
+const SUPABASE_ANON_KEY = "sb_publishable_tPUlVFSR5hLf3rjHAVIAJQ_4z_Shd2d";
 const APP_PIN = "0602"; // Change this to your chosen PIN
 // ─────────────────────────────────────────────────────────────────────────────
 
